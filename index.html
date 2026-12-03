@@ -26,7 +26,10 @@
   #msg .two{font-size:.82em;margin-top:.35em}
   .name{font-weight:400;color:#f5ae55;text-shadow:0 0 14px rgba(255,170,70,.65),0 0 34px rgba(255,140,40,.35);animation:ember 5s ease-in-out infinite}
   @keyframes ember{50%{color:#ffc477;text-shadow:0 0 18px rgba(255,180,85,.8),0 0 44px rgba(255,145,45,.45)}}
-  #hint{top:5.5%;font-size:clamp(15px,2.2vw,19px);letter-spacing:.08em;opacity:0;color:rgba(246,239,230,.62)}
+  #intro{top:7.5%;font-size:clamp(26px,5vw,46px);letter-spacing:.05em;opacity:0;transition:opacity 4.5s ease;text-shadow:0 0 24px rgba(255,236,210,.4)}
+  #intro.gone{transition:opacity 2.2s ease}
+  @media (min-aspect-ratio:1/1){#intro{top:5%} #hint{top:auto!important;bottom:calc(4% + 54px)}}
+  #hint{top:calc(7.5% + clamp(44px,8vw,74px));font-size:clamp(15px,2.2vw,19px);letter-spacing:.08em;opacity:0;color:rgba(246,239,230,.62)}
   #mic{white-space:nowrap;position:fixed;left:50%;bottom:4%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;
        font-family:'Cormorant Garamond','EB Garamond',Garamond,Georgia,serif;font-style:italic;font-size:16px;letter-spacing:.06em;
        color:rgba(246,239,230,.62);background:rgba(255,255,255,.03);border:1px solid rgba(246,239,230,.16);border-radius:999px;
@@ -38,6 +41,7 @@
 <body>
 <canvas id="gl"></canvas>
 <div id="msg" class="ui"><div class="one">My sweet <span class="name">Shanze</span></div><div class="two">Make a wish, my love</div></div>
+<div id="intro" class="ui">A flower for my flower</div>
 <div id="hint" class="ui">tap, hold or brush across it to blow</div>
 <button id="mic"><span id="dot"></span><span id="micText">or blow into the mic</span></button>
 <script>
@@ -50,7 +54,14 @@ const msgEl = document.getElementById('msg'), hintEl = document.getElementById('
 const micBtn = document.getElementById('mic'), micText = document.getElementById('micText'), dotEl = document.getElementById('dot');
 const gl = cv.getContext('webgl', { antialias: true, alpha: false });
 if (!gl) { msgEl.querySelector('.one').textContent = 'this needs a browser with WebGL'; msgEl.querySelector('.one').style.opacity = 1; throw new Error('no webgl'); }
-setTimeout(() => { hintEl.style.opacity = 1; micBtn.style.opacity = 1; }, 2600);
+const introEl = document.getElementById('intro');
+let introUp = true;
+setTimeout(() => { if (introUp) introEl.style.opacity = 1; }, 700);              // rises with the growing seeds
+setTimeout(() => { if (introUp) hintEl.style.opacity = 1; micBtn.style.opacity = 1; }, 5200);
+function dismissIntro() {
+  if (!introUp) return; introUp = false;
+  introEl.classList.add('gone'); introEl.style.opacity = 0; hintEl.style.opacity = 0;
+}
 
 let _s = 20261203;
 function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
@@ -435,7 +446,7 @@ function release(s, wu) {
   s.A = norm(add(s.Z, mul(flut, 1.5))); s.XX = s.X.slice(); s.om = [0, 0, 0]; s.spin = rnd(-0.9, 0.9);
   s.own = [rnd(-.09, .09), rnd(-.05, .08), rnd(-.12, .08)]; s.wt = rnd(0.08, 0.26); s.Yv = [0, 0, 0];
   emit(glints, s.p, mul(s.v, 0.5), rnd(0.5, 0.8), tint([1, 0.94, 0.82], rnd(0.7, 1)));
-  if (firstBlow) { firstBlow = false; setTimeout(() => { hintEl.style.opacity = 0; }, 1500); }
+  dismissIntro();
 }
 
 // ================================================================ hands and breath
@@ -450,7 +461,7 @@ function project(p) {
 }
 const ptr = new Map();
 cv.addEventListener('pointerdown', e => {
-  wakeVoice();
+  wakeVoice(); dismissIntro();
   cv.setPointerCapture && cv.setPointerCapture(e.pointerId);
   mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1;
   const o = unproject(e.clientX, e.clientY, 2.4);
@@ -473,7 +484,7 @@ const lift = e => { const q = ptr.get(e.pointerId); if (!q) return; if (q.j.held
 cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
 addEventListener('pointermove', e => { mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1; });
 addEventListener('keydown', e => {
-  if (e.key !== ' ' || e.repeat) return; e.preventDefault();
+  if (e.key !== ' ' || e.repeat) return; e.preventDefault(); dismissIntro();
   const o = add(HEAD, [0.15, -0.3, 2.5]); jets.push({ o, d: norm(sub(HEAD, o)), s: 2.4, t0: t, held: true, tUp: 0, key: true });
 });
 addEventListener('keyup', e => { if (e.key === ' ') for (const j of jets) if (j.key && j.held) { j.held = false; j.tUp = t; } });
@@ -510,7 +521,7 @@ function listen(dt) {
   if (calib < 0.8) { calib += dt; floor = floor < 0 ? rms : floor + (rms - floor) * 0.2; return; }
   if (rms < floor * 1.6) floor += (rms - floor) * Math.min(1, dt * (rms < floor ? 4 : 0.5));
   const lvl = clamp((rms - (floor * 2.2 + 0.012)) / 0.1);
-  rawLevel = lvl;
+  rawLevel = lvl; if (lvl > 0.25) dismissIntro();
   micLevel += (lvl - micLevel) * Math.min(1, dt * (lvl > micLevel ? 14 : 3));
   dotEl.style.opacity = 0.35 + 0.65 * Math.min(1, micLevel * 1.5 + rms * 4);
   dotEl.style.transform = `scale(${1 + micLevel * 1.8})`;
@@ -640,7 +651,7 @@ function loop(now) {
   const ay = Math.sin(t * 0.11) * 0.08 + mouse.x * 0.22, ax = Math.sin(t * 0.09 + 1) * 0.03 + mouse.y * 0.12;
   const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
   Rm = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
-  asp = cv.width / cv.height; uF = Math.min(6 / 2.6, 6 * asp / 1.9);
+  asp = cv.width / cv.height; uF = Math.min(6 / 3.0, 6 * asp / 1.9);
 
   if (t < 0.1) cv.style.opacity = 1;
   listen(dt); step(dt); voice(dt);
