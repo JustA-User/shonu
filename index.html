@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>A dandelion for you</title>
+<meta name="description" content="Blow gently, and make a wish.">
+<meta property="og:title" content="A dandelion for you">
+<meta property="og:description" content="Blow gently, and make a wish.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://justa-user.github.io/dandelion/">
+<meta property="og:image" content="https://justa-user.github.io/dandelion/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#07070f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,300;1,400&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;background:#07070f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity 3.5s ease}
+  .ui{position:fixed;left:0;right:0;text-align:center;font-family:'Cormorant Garamond','EB Garamond',Garamond,Georgia,serif;font-style:italic;font-weight:300;
+      color:#f6efe6;pointer-events:none;transition:opacity 3s ease}
+  #msg{top:8%;font-size:clamp(26px,5vw,46px);letter-spacing:.05em;line-height:1.35;text-shadow:0 0 24px rgba(255,236,210,.45)}
+  #msg div{opacity:0;transition:opacity 3.2s ease}
+  #msg .two{font-size:.82em;margin-top:.35em}
+  .name{font-weight:400;color:#f5ae55;text-shadow:0 0 14px rgba(255,170,70,.65),0 0 34px rgba(255,140,40,.35);animation:ember 5s ease-in-out infinite}
+  @keyframes ember{50%{color:#ffc477;text-shadow:0 0 18px rgba(255,180,85,.8),0 0 44px rgba(255,145,45,.45)}}
+  #hint{top:5.5%;font-size:clamp(15px,2.2vw,19px);letter-spacing:.08em;opacity:0;color:rgba(246,239,230,.62)}
+  #mic{white-space:nowrap;position:fixed;left:50%;bottom:4%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;
+       font-family:'Cormorant Garamond','EB Garamond',Garamond,Georgia,serif;font-style:italic;font-size:16px;letter-spacing:.06em;
+       color:rgba(246,239,230,.62);background:rgba(255,255,255,.03);border:1px solid rgba(246,239,230,.16);border-radius:999px;
+       padding:9px 20px;cursor:pointer;transition:opacity 3s ease,border-color .6s ease;opacity:0}
+  #mic:focus-visible{outline:1px solid rgba(246,239,230,.6);outline-offset:3px}
+  #dot{width:7px;height:7px;border-radius:50%;background:#f6efe6;opacity:.35;box-shadow:0 0 8px rgba(255,236,210,.8);transition:opacity .3s}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="msg" class="ui"><div class="one">My sweet <span class="name">Shanze</span></div><div class="two">Make a wish, my love</div></div>
+<div id="hint" class="ui">tap, hold or brush across it to blow</div>
+<button id="mic"><span id="dot"></span><span id="micText">or blow into the mic</span></button>
+<script>
+{
+// The words that appear once every seed has flown are in the #msg block in the HTML above.
+
+const TAU = Math.PI * 2;
+const cv = document.getElementById('gl');
+const msgEl = document.getElementById('msg'), hintEl = document.getElementById('hint');
+const micBtn = document.getElementById('mic'), micText = document.getElementById('micText'), dotEl = document.getElementById('dot');
+const gl = cv.getContext('webgl', { antialias: true, alpha: false });
+if (!gl) { msgEl.querySelector('.one').textContent = 'this needs a browser with WebGL'; msgEl.querySelector('.one').style.opacity = 1; throw new Error('no webgl'); }
+setTimeout(() => { hintEl.style.opacity = 1; micBtn.style.opacity = 1; }, 2600);
+
+let _s = 20261203;
+function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = v => { const l = len(v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const tint = (c, s) => [Math.min(1, c[0] * s), Math.min(1, c[1] * s), Math.min(1, c[2] * s)];
+const LIGHT = norm([-0.45, 0.6, 0.66]);
+const lit = n => 0.5 + 0.6 * Math.max(0, dot(n, LIGHT));
+
+function frame(center, axis) {
+  const Z = norm(axis);
+  let X = cross([0, 1, 0], Z); if (len(X) < 1e-3) X = [1, 0, 0]; X = norm(X);
+  const Y = cross(Z, X);
+  return {
+    pt: p => add(center, add(add(mul(X, p[0]), mul(Y, p[1])), mul(Z, p[2]))),
+    dir: p => add(add(mul(X, p[0]), mul(Y, p[1])), mul(Z, p[2])),
+  };
+}
+
+// ================================================================ the plant
+const HEAD = [0.0, 0.82, 0.05], AXIS = norm([0.06, 1, 0.3]), ROOT = [0.06, -2.05, 0];
+const R = 0.78, R0 = 0.11, NSEED = 190;
+const hf = frame(HEAD, AXIS);
+const swayW = y => { const t = clamp((y - ROOT[1]) / (HEAD[1] - ROOT[1])); return t * t; };
+
+const ST = [];                                  // solid plant points: x,y,z,sway, r,g,b
+function putS(p, c) { ST.push(p[0], p[1], p[2], swayW(p[1]), c[0], c[1], c[2]); }
+const FAR = [];                                 // soft, distant things: x,y,z,0, r,g,b
+function putF(p, c) { FAR.push(p[0], p[1], p[2], 0, c[0], c[1], c[2]); }
+
+const seeds = [];
+{
+  const M = Math.round(NSEED / 0.75);
+  for (let k = 0; k < M && seeds.length < NSEED; k++) {
+    const z = 1 - 2 * (k + 0.5) / M; if (z < -0.5) continue;
+    const r = Math.sqrt(1 - z * z), a = k * 2.399963229728653;
+    const dl = norm([r * Math.cos(a) + rnd(-.04, .04), r * Math.sin(a) + rnd(-.04, .04), z + rnd(-.04, .04)]);
+    seeds.push({ dl, d: norm(hf.dir(dl)) });
+  }
+}
+
+// receptacle: the small bare dome, pitted where each seed sat
+for (let i = 0; i < 2600; i++) {
+  let dl; do { dl = norm([rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)]); } while (dl[2] < -0.6);
+  let best = -1; for (const s of seeds) best = Math.max(best, dot(dl, s.dl));
+  const n = norm(hf.dir(dl));
+  let c = mix3([0.80, 0.72, 0.52], [0.93, 0.87, 0.70], rand());
+  if (best > 0.988) c = [0.48, 0.36, 0.22];
+  putS(add(HEAD, mul(n, R0 * rnd(0.98, 1.02))), tint(c, lit(n) * rnd(0.92, 1.05)));
+}
+
+// bracts: slender green strips folded back under the head
+for (let b = 0; b < 15; b++) {
+  const a = b * TAU / 15 + rnd(-.15, .15), bl = rnd(0.26, 0.38), ca = Math.cos(a), sa = Math.sin(a);
+  for (let i = 0; i < 230; i++) {
+    const s = rand(), v = rnd(-1, 1);
+    const rr = R0 * 0.85 + 0.09 * Math.sin(s * 2.0) * (bl / 0.32), zz = -R0 * 0.45 - bl * s;
+    const w = (0.022 * Math.pow(1 - s, 0.6) + 0.004) * v;
+    const n = norm(hf.dir([ca, sa, 0.4]));
+    const c = mix3([0.40, 0.60, 0.30], [0.55, 0.45, 0.34], smooth(0.55, 1, s));
+    putS(hf.pt([ca * rr - sa * w, sa * rr + ca * w, zz]), tint(c, lit(n) * rnd(0.92, 1.06)));
+  }
+}
+
+// stem: a hollow, slightly translucent green tube
+{
+  const a = add(HEAD, mul(AXIS, -R0 * 0.6)), ctrl = [0.2, -0.85, 0.12], b = ROOT, rad = 0.032;
+  for (let i = 0; i < 13000; i++) {
+    const t = rand(), m = 1 - t, th = rnd(0, TAU);
+    const c = [0, 1, 2].map(q => m * m * a[q] + 2 * m * t * ctrl[q] + t * t * b[q]);
+    const T = norm([0, 1, 2].map(q => 2 * m * (ctrl[q] - a[q]) + 2 * t * (b[q] - ctrl[q])));
+    const N1 = norm(cross(T, [0, 0, 1])), N2 = cross(T, N1);
+    const n = add(mul(N1, Math.cos(th)), mul(N2, Math.sin(th)));
+    let col = mix3([0.44, 0.64, 0.34], [0.56, 0.42, 0.36], smooth(0.65, 1, t));
+    col = mix3(col, [0.72, 0.84, 0.58], 0.25 * Math.pow(Math.max(0, Math.sin(th * 7)), 6));
+    putS(add(c, mul(n, rad * (1 - 0.15 * t))), tint(col, lit(n) * rnd(0.94, 1.04)));
+  }
+}
+
+// leaves: the toothed rosette at the base
+function addLeaf(az, L, elev, W) {
+  const dirH = [Math.cos(az), 0, Math.sin(az)], side = norm(cross([0, 1, 0], dirH));
+  const teeth = Math.round(rnd(5, 7)), ph = rand(), curl = rnd(0.15, 0.35);
+  const width = u => {
+    const env = Math.pow(Math.sin(Math.PI * Math.pow(clamp(u), 0.72)), 0.85);
+    const f = (u * teeth + ph) % 1, tooth = 0.4 + 0.6 * Math.pow(f, 1.7);
+    return W * env * (tooth + (1 - tooth) * smooth(0.72, 0.88, u));
+  };
+  const pos = (u, v) => {
+    const w = width(u);
+    const c = add(ROOT, add(mul(dirH, L * u), [0, L * elev * (0.6 * u - 0.55 * u * u), 0]));
+    return add(add(c, mul(side, v * w)), [0, curl * w * v * v, 0]);
+  };
+  for (let i = 0; i < 5000; i++) {
+    const u = Math.pow(rand(), 0.9), v = rnd(-1, 1), e = 0.004;
+    const P = pos(u, v), Pu = pos(u + e, v), Pv = pos(u, v + e);
+    let n = norm(cross(sub(Pu, P), sub(Pv, P))); if (n[1] < 0) n = mul(n, -1);
+    let c = mix3([0.15, 0.32, 0.13], [0.34, 0.52, 0.24], 0.35 + 0.45 * u);
+    if (Math.abs(v) < 0.07) c = mix3(c, [0.66, 0.74, 0.50], 0.5);
+    putS(P, tint(c, lit(n) * rnd(0.93, 1.05)));
+  }
+}
+[[0.35, 1.25], [1.2, 1.05], [2.1, 1.3], [2.9, 1.15], [3.9, 1.0], [4.9, 1.2], [5.6, 1.1]]
+  .forEach(([az, L]) => addLeaf(az + rnd(-.15, .15), L, rnd(0.45, 0.9), L * rnd(0.12, 0.15)));
+
+// a sparse fringe of grass, darkening into the distance
+for (let i = 0; i < 230; i++) {
+  const x = rnd(-3.8, 3.8), z = rnd(-3.2, 0.7), base = [x, ROOT[1] - 0.06 + rnd(-.03, .03), z];
+  if (Math.hypot(x - ROOT[0], z - ROOT[2]) < 0.35) continue;
+  const h = rnd(0.08, 0.3) * (1 + 0.4 * smooth(0, 3, Math.abs(x))), lean = [rnd(-.5, .5), 0, rnd(-.3, .3)];
+  const dark = 0.4 + 0.4 * smooth(-3.2, 0.7, z);
+  for (let k = 0; k < 110; k++) {
+    const u = Math.pow(rand(), 0.8), w = 0.006 * (1 - u);
+    const p = add(base, [lean[0] * h * u * u + rnd(-w, w), h * u, lean[2] * h * u * u]);
+    putS(p, tint(mix3([0.06, 0.12, 0.06], [0.2, 0.32, 0.15], u), dark * rnd(0.9, 1.05)));
+  }
+}
+
+// a meadow of blurred clocks far behind
+for (const [x, y, z, sc] of [[-2.9, 0.1, -7], [3.3, 0.4, -9], [-4.8, 0.7, -13], [1.9, -0.1, -5.5], [5.2, 0.1, -7.5], [-1.5, 0.6, -11], [6.5, 0.9, -15], [-6.5, 0.3, -9.5]]) {
+  const c = [x, y, z], r = 0.62 * (sc || 1);
+  for (let i = 0; i < 260; i++) { const d = norm([rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)]); putF(add(c, mul(d, r * Math.cbrt(rnd(0.5, 1)))), tint([1, 0.96, 0.9], rnd(0.2, 0.32))); }
+  for (let i = 0; i < 70; i++) { const t = rand(); putF([x + 0.08 * Math.sin(t * 3), y - r - t * (y + 2.6), z], tint([0.5, 0.65, 0.4], 0.16)); }
+}
+
+// ================================================================ seeds
+// every seed is built in its own frame (Z = outward), then placed on the head or carried by the air
+const ACH = 0.11 * R, BEAK = 0.6 * R, PAP = 0.36 * R;
+const G = { H: { l: [], c: [] }, S: { l: [], c: [] }, T: { l: [], c: [] }, L: { l: [], c: [] } };
+const put = (g, p, c) => { G[g].l.push(p[0], p[1], p[2]); G[g].c.push(c[0], c[1], c[2]); };
+for (const s of seeds) {
+  s.r = {}; for (const k in G) s.r[k] = [G[k].l.length / 3];
+  const Z = s.d; let X = norm(cross(Math.abs(Z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], Z));
+  const sp = rnd(0, TAU), Y0 = cross(Z, X);
+  X = add(mul(X, Math.cos(sp)), mul(Y0, Math.sin(sp)));
+  s.X = X; s.Y = cross(Z, X); s.Z = Z;
+  const b = (0.62 + 0.38 * Math.max(0, dot(Z, LIGHT))) * (Z[2] > 0 ? 1 : 0.8);
+  for (let k = 0; k < 18; k++) {                                  // achene, the seed itself
+    const z = rnd(0, ACH), th = rnd(0, TAU), rr = 0.015 * R * Math.sin(Math.PI * z / ACH) * (1 + 0.18 * Math.cos(6 * th));
+    put('H', [rr * Math.cos(th), rr * Math.sin(th), z], tint([0.58, 0.45, 0.28], b * rnd(0.85, 1.05)));
+  }
+  for (let k = 0; k < 20; k++) put('H', [0, 0, rnd(ACH, BEAK)], tint([0.92, 0.89, 0.82], b * rnd(0.85, 1.02)));   // the slender beak
+  const T = [0, 0, BEAK];
+  for (let f = 0; f < 34; f++) {                                  // pappus, the parachute
+    const az = f / 34 * TAU + rnd(-.1, .1), th = rnd(0.5, 1.45), fl = PAP * rnd(0.85, 1.1);
+    const dir = [Math.sin(th) * Math.cos(az), Math.sin(th) * Math.sin(az), Math.cos(th)];
+    const at = t => add(T, add(mul(dir, fl * t), [0, 0, fl * 0.12 * t * t]));
+    const c0 = tint([0.80, 0.78, 0.76], b), c1 = tint([1, 0.97, 0.92], b);
+    put('L', T, c0); put('L', at(0.5), mix3(c0, c1, 0.5)); put('L', at(0.5), mix3(c0, c1, 0.5)); put('L', at(1), c1);
+    for (const t of [0.45, 0.75]) {
+      const B = at(t), bd = norm(add(mul(norm(cross(dir, [0, 0, 1])), rand() < 0.5 ? 1 : -1), mul(dir, 0.6)));
+      put('L', B, c1); put('L', add(B, mul(bd, 0.035 * R)), mul(c1, 0.6));
+    }
+    for (let k = 0; k < 3; k++) put('S', at(rnd(0.25, 0.95)), tint([1, 0.97, 0.93], b * rnd(0.7, 1)));
+    put('T', at(1), tint([1, 0.97, 0.92], b));
+  }
+  for (const k in G) s.r[k].push(G[k].l.length / 3);
+}
+for (const k in G) {
+  const g = G[k]; g.L = new Float32Array(g.l); g.W = new Float32Array(g.l.length / 3 * 4); g.n = g.l.length / 3; g.d = [1e9, -1];
+}
+
+const GK = Object.keys(G);
+function writeSeed(s, O, X, Y, Z, sc, w) {
+  for (let gi = 0; gi < 4; gi++) {
+    const k = GK[gi], g = G[k], r = s.r[k], a = r[0], b = r[1], src = g.L, dst = g.W;
+    for (let v = a; v < b; v++) {
+      const lx = src[v * 3] * sc, ly = src[v * 3 + 1] * sc, lz = src[v * 3 + 2] * sc, o = v * 4;
+      dst[o] = O[0] + X[0] * lx + Y[0] * ly + Z[0] * lz;
+      dst[o + 1] = O[1] + X[1] * lx + Y[1] * ly + Z[1] * lz;
+      dst[o + 2] = O[2] + X[2] * lx + Y[2] * ly + Z[2] * lz;
+      dst[o + 3] = w;
+    }
+    g.d[0] = Math.min(g.d[0], a); g.d[1] = Math.max(g.d[1], b);
+  }
+}
+const attachAt = s => add(HEAD, mul(s.d, R0));
+const hide = s => writeSeed(s, [0, 0, 60], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0, 0);
+const grip = s => { s.strain = 0; s.th = rnd(0.4, 1.2); s.fd = rnd(0, 0.7); };
+for (const s of seeds) { s.state = 'grow'; s.delay = rnd(0.4, 3.0); s.g = 0; grip(s); hide(s); }
+let finaleAt = -1, remain = 1, glow = 0, wish = 0;
+
+// motes: dust and pollen catching the light
+const NM = 70, motes = [], MW = new Float32Array(NM * 4), MC = [];
+for (let i = 0; i < NM; i++) { motes.push({ p: [rnd(-5, 5), rnd(-2.2, 2.6), rnd(-4, 2)], k: rnd(0.4, 1) }); MC.push(...tint([1, 0.9, 0.75], rnd(0.25, 0.6))); }
+
+// small effects: a glint where each seed lets go, faint wisps of breath, and a few fireflies in the grass
+function Pool(n) { const P = []; for (let i = 0; i < n; i++) P.push({ life: 0, max: 1, p: [0, 0, 0], v: [0, 0, 0], col: [0, 0, 0] }); return { n, P, W: new Float32Array(n * 4), C: new Float32Array(n * 3), i: 0 }; }
+const glints = Pool(96), wisps = Pool(140);
+function emit(pl, p, v, life, col) {
+  const q = pl.P[pl.i]; pl.i = (pl.i + 1) % pl.n;
+  q.p[0] = p[0]; q.p[1] = p[1]; q.p[2] = p[2]; q.v[0] = v[0]; q.v[1] = v[1]; q.v[2] = v[2]; q.col = col; q.life = q.max = life;
+}
+const flash = x => x < 0.12 ? x / 0.12 : Math.pow(1 - (x - 0.12) / 0.88, 2);
+const swell = x => Math.sin(Math.PI * x);
+function tickPool(pl, dt, drag, airK, shape) {
+  const W = pl.W, C = pl.C, k = Math.exp(-drag * dt);
+  for (let i = 0; i < pl.n; i++) {
+    const q = pl.P[i], o = i * 4, c = i * 3;
+    if (q.life <= 0) { W[o + 2] = 60; C[c] = C[c + 1] = C[c + 2] = 0; continue; }
+    q.life -= dt;
+    const a = Math.max(0, shape(1 - Math.max(0, q.life) / q.max)), p = q.p, v = q.v;
+    if (airK) { const b = breeze(p); v[0] += b[0] * airK * dt; v[1] += b[1] * airK * dt; v[2] += b[2] * airK * dt; }
+    v[0] *= k; v[1] *= k; v[2] *= k; p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;
+    W[o] = p[0]; W[o + 1] = p[1]; W[o + 2] = p[2]; W[o + 3] = 0;
+    C[c] = q.col[0] * a; C[c + 1] = q.col[1] * a; C[c + 2] = q.col[2] * a;
+  }
+}
+function breathWisps(o, d, n) {
+  for (let i = 0; i < n; i++) {
+    const j = [rnd(-.12, .12), rnd(-.12, .12), rnd(-.12, .12)];
+    emit(wisps, add(o, add(mul(d, rnd(0.1, 0.7)), j)), add(mul(d, AIR * rnd(0.3, 0.6)), mul(j, 3)), rnd(0.7, 1.2), tint([0.72, 0.76, 0.92], rnd(0.06, 0.11)));
+  }
+}
+const NF = 7, flies = [], FW = new Float32Array(NF * 4), FC = new Float32Array(NF * 3);
+for (let i = 0; i < NF; i++) flies.push({ b: [rnd(-3, 3), ROOT[1] + rnd(0.1, 0.9), rnd(-2.6, 0.4)], f: [rnd(0.1, 0.25), rnd(0.15, 0.3), rnd(0.08, 0.2)], ph: rnd(0, TAU), r: rnd(0.25, 0.6) });
+function tickFlies() {
+  for (let i = 0; i < NF; i++) {
+    const f = flies[i], o = i * 4, c = i * 3;
+    FW[o] = f.b[0] + 0.5 * Math.sin(t * f.f[0] + f.ph); FW[o + 1] = f.b[1] + 0.18 * Math.sin(t * f.f[1] + f.ph * 2); FW[o + 2] = f.b[2] + 0.35 * Math.sin(t * f.f[2] + f.ph * 3);
+    const blink = Math.pow(Math.max(0, Math.sin(t * f.r + f.ph)), 10) + 0.02;
+    FC[c] = 1 * blink; FC[c + 1] = 0.8 * blink; FC[c + 2] = 0.38 * blink;
+  }
+}
+
+// ================================================================ GL
+const VS = `
+attribute vec4 aPos; attribute vec3 aCol;
+uniform mat3 uR; uniform vec3 uSway, uFlut, uHead;
+uniform float uF, uAsp, uPs, uAlpha, uT, uDof, uTw;
+varying vec4 vC;
+void main(){
+  vec3 p = aPos.xyz;
+  float fl = step(1.5, aPos.w), sw = min(aPos.w, 1.0);
+  vec3 r = p - uHead; float rr = dot(r, r) * fl;
+  p += uFlut * rr;
+  p += rr * (0.005 + 0.03 * length(uFlut)) * vec3(sin(uT*4.1 + p.y*31.0), sin(uT*3.7 + p.x*27.0), cos(uT*3.9 + p.z*29.0));
+  p += uSway * sw;
+  vec3 q = uR * p;
+  float w = 6.0 - q.z;
+  gl_Position = vec4(q.x*uF/uAsp, (q.y + 0.22)*uF, -q.z*0.03*w, w);
+  float coc = uDof * abs(w - 5.95);
+  gl_PointSize = max(1.0, uPs * 6.0 / w * (1.0 + coc * 0.9));
+  float fade = clamp(1.0 - (w - 9.0)/26.0, 0.0, 1.0) * clamp(w - 1.2, 0.0, 1.0);
+  float tw = 1.0 - uTw * (0.5 + 0.5 * sin(uT * 2.3 + aPos.x * 53.0 + aPos.y * 37.0 + aPos.z * 29.0));
+  vC = vec4(aCol, uAlpha * fade * tw / (1.0 + coc*coc*1.4));
+}`;
+const FS = `precision mediump float; varying vec4 vC; uniform float uMode;
+void main(){
+  if (uMode < 0.5) { gl_FragColor = vec4(vC.rgb * vC.a, vC.a); return; }
+  vec2 c = gl_PointCoord - 0.5; float d = dot(c, c) * 4.0;
+  if (uMode < 1.5) { if (d > 1.0) discard; gl_FragColor = vec4(vC.rgb * vC.a, 1.0); return; }
+  float g = exp(-d * 2.6) * (1.0 - smoothstep(0.6, 1.0, d));
+  gl_FragColor = vec4(vC.rgb * vC.a * g, vC.a * g);
+}`;
+const BGV = `attribute vec2 aP; void main(){ gl_Position = vec4(aP, 0.0, 1.0); }`;
+const BGF = `precision mediump float; uniform vec2 uRes, uHeadS, uGround, uMoon, uSky; uniform float uT, uDpr, uGlow, uWish;
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; float y = uv.y;
+  vec3 top = vec3(0.028, 0.032, 0.075), mid = vec3(0.075, 0.066, 0.125), low = vec3(0.16, 0.11, 0.13), earth = vec3(0.018, 0.026, 0.022);
+  float hz = uGround.y / uRes.y;
+  vec3 c = mix(low, mid, smoothstep(hz, hz + 0.35, y));
+  c = mix(c, top, smoothstep(hz + 0.3, 1.0, y));
+  c = mix(earth, c, smoothstep(hz - 0.16, hz + 0.05, y));
+  vec2 a = (gl_FragCoord.xy - uHeadS) / uRes.y;
+  c += vec3(0.11, 0.09, 0.075) * exp(-dot(a, a) * 4.5) * (0.4 + 0.6 * uGlow);
+  c += vec3(0.07, 0.04, 0.035) * exp(-pow((y - hz) * 7.0, 2.0));
+  float sky = smoothstep(hz + 0.18, hz + 0.55, y);
+  vec2 sc = gl_FragCoord.xy - uSky;
+  vec2 cell = floor(sc / (22.0 * uDpr)), f = fract(sc / (22.0 * uDpr));
+  float hs = h21(cell);
+  if (hs > 0.9) {
+    vec2 sp = vec2(h21(cell + 7.1), h21(cell + 3.7)) * 0.7 + 0.15;
+    float d = length((f - sp) * 22.0), tw = 0.55 + 0.45 * sin(uT * (0.6 + hs * 1.7) + hs * 60.0);
+    c += vec3(0.85, 0.86, 1.0) * exp(-d * d * 0.9) * (hs - 0.9) * 6.0 * tw * sky * (1.0 + 0.9 * uWish);
+  }
+  vec2 m = (gl_FragCoord.xy - uMoon) / uRes.y; float md = length(m);
+  c += vec3(0.82, 0.80, 0.74) * (1.0 - smoothstep(0.019, 0.026, md)) * 0.3;
+  c += vec3(0.30, 0.29, 0.34) * exp(-md * 7.0) * (0.28 + 0.12 * uWish);
+  vec2 v = uv - 0.5; c *= 1.0 - dot(v, v) * 0.85;
+  c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function program(v, f) { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, v)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, f)); gl.linkProgram(p); return p; }
+const prog = program(VS, FS), bgProg = program(BGV, BGF);
+const aPos = gl.getAttribLocation(prog, 'aPos'), aCol = gl.getAttribLocation(prog, 'aCol'), aP = gl.getAttribLocation(bgProg, 'aP');
+const U = {}; for (const n of ['uR', 'uSway', 'uFlut', 'uHead', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uT', 'uDof', 'uMode', 'uTw']) U[n] = gl.getUniformLocation(prog, n);
+const UB = {}; for (const n of ['uRes', 'uHeadS', 'uGround', 'uMoon', 'uSky', 'uT', 'uDpr', 'uGlow', 'uWish']) UB[n] = gl.getUniformLocation(bgProg, n);
+
+function mk(data, usage) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage); return b; }
+const bTri = mk(new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+const bStatic = mk(new Float32Array(ST), gl.STATIC_DRAW), nStatic = ST.length / 7;
+const bFar = mk(new Float32Array(FAR), gl.STATIC_DRAW), nFar = FAR.length / 7;
+for (const k in G) { G[k].bp = mk(G[k].W, gl.DYNAMIC_DRAW); G[k].bc = mk(new Float32Array(G[k].c), gl.STATIC_DRAW); }
+const bMote = mk(MW, gl.DYNAMIC_DRAW), bMoteC = mk(new Float32Array(MC), gl.STATIC_DRAW);
+for (const pl of [glints, wisps]) { pl.bp = mk(pl.W, gl.DYNAMIC_DRAW); pl.bc = mk(pl.C, gl.DYNAMIC_DRAW); }
+const bFly = mk(FW, gl.DYNAMIC_DRAW), bFlyC = mk(FC, gl.DYNAMIC_DRAW);
+function refill(b, arr) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr); }
+function upload(g) {
+  if (g.d[1] < 0) return;
+  gl.bindBuffer(gl.ARRAY_BUFFER, g.bp); gl.bufferSubData(gl.ARRAY_BUFFER, g.d[0] * 16, g.W.subarray(g.d[0] * 4, g.d[1] * 4));
+  g.d[0] = 1e9; g.d[1] = -1;
+}
+function bindI(b) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.vertexAttribPointer(aPos, 4, gl.FLOAT, false, 28, 0); gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 28, 16); }
+function bindP(bp, bc) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.vertexAttribPointer(aPos, 4, gl.FLOAT, false, 16, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 12, 0);
+}
+
+let W, H;
+let qual = 0, slow = 0, qT = 0;          // quality steps down by itself if a device struggles
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, [2, 1.5, 1.1][qual]);
+  W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+  gl.viewport(0, 0, cv.width, cv.height);
+}
+addEventListener('resize', resize); resize();
+
+// ================================================================ air
+let t = 0, last = performance.now(), Rm = [1, 0, 0, 0, 1, 0, 0, 0, 1], uF = 1, asp = 1;
+let sway = [0, 0, 0], swv = [0, 0, 0], flut = [0, 0, 0];
+let allGoneAt = -1, msgShown = false, firstBlow = true;
+const mouse = { x: 0, y: 0, tx: 0, ty: 0 };
+
+// the breeze: a slow drift plus gentle eddies (the curl of a stream function, so the air swirls without piling up)
+const EDDY = [[0.9, 0.6, 0.21, 0.06, 0.0], [-0.5, 1.1, 0.17, 0.05, 2.1], [1.4, -0.8, 0.29, 0.035, 4.0], [0.3, 1.9, 0.13, 0.03, 1.1]];
+function breeze(p) {
+  const gust = 0.75 + 0.25 * Math.sin(t * 0.09) + 0.15 * Math.sin(t * 0.23 + 1.3);
+  let u = 0.15 * gust, v = 0.015, z = -0.025 + 0.03 * Math.sin(p[0] * 0.7 + t * 0.2);
+  for (const [kx, ky, om, a, ph] of EDDY) { const c = Math.cos(kx * p[0] + ky * p[1] + om * t + ph); u += a * ky * c; v -= a * kx * c; }
+  return [u, v, z];
+}
+
+// breaths: jets of air that leave a source and take time to cross the head, so the near side goes first
+const AIR = 4.0, jets = [];
+function jetCore(p, o, d) {
+  const r = sub(p, o), along = dot(r, d);
+  if (along <= 0) return null;
+  const lat2 = Math.max(0, dot(r, r) - along * along), w = 0.3 + 0.3 * along;
+  const f = Math.exp(-lat2 / (w * w)) * 0.75 / (w + 0.3);
+  const lat = sub(r, mul(d, along)), ll = Math.sqrt(lat2) || 1;
+  return { along, v: add(mul(d, f), mul(lat, 0.3 * f / ll)) };
+}
+function jetEnv(j, te) {
+  if (te < 0) return 0;
+  const end = j.held ? 1e9 : j.tUp - j.t0;
+  return smooth(0, 0.07, te) * (1 - smooth(end, end + 0.3, te)) * (1 + 0.5 * smooth(0.3, 1.6, Math.min(te, end)));
+}
+let hand = null, micLevel = 0;
+const MIC_O = [HEAD[0] + 0.1, HEAD[1] - 0.35, HEAD[2] + 2.6], MIC_D = norm(sub(HEAD, MIC_O));
+let airLive = false; const ZERO = [0, 0, 0];
+function userAir(p) {
+  if (!airLive) return ZERO;
+  let w = [0, 0, 0];
+  for (const j of jets) {
+    const c = jetCore(p, j.o, j.d); if (!c) continue;
+    const e = jetEnv(j, t - j.t0 - c.along / AIR); if (e > 0) w = add(w, mul(c.v, j.s * e));
+  }
+  if (micLevel > 0.01) { const c = jetCore(p, MIC_O, MIC_D); if (c) w = add(w, mul(c.v, 2.6 * micLevel)); }
+  if (hand) {
+    const dx = p[0] - hand.p[0], dy = p[1] - hand.p[1], k = Math.exp(-(dx * dx + dy * dy) / 0.22 - (t - hand.t) * 5);
+    w = add(w, mul(add(hand.v, [0, 0, -0.25 * len(hand.v)]), 0.55 * k));
+  }
+  return w;
+}
+
+function release(s, wu) {
+  s.state = 'fly'; s.age = 0;
+  s.p = add(attachAt(s), sway);
+  s.v = add(add(mul(wu, 0.45), mul(s.d, rnd(0.1, 0.35))), [rnd(-.08, .08), rnd(-.04, .1), rnd(-.08, .08)]);
+  s.A = norm(add(s.Z, mul(flut, 1.5))); s.XX = s.X.slice(); s.om = [0, 0, 0]; s.spin = rnd(-0.9, 0.9);
+  s.own = [rnd(-.09, .09), rnd(-.05, .08), rnd(-.12, .08)]; s.wt = rnd(0.08, 0.26); s.Yv = [0, 0, 0];
+  emit(glints, s.p, mul(s.v, 0.5), rnd(0.5, 0.8), tint([1, 0.94, 0.82], rnd(0.7, 1)));
+  if (firstBlow) { firstBlow = false; setTimeout(() => { hintEl.style.opacity = 0; }, 1500); }
+}
+
+// ================================================================ hands and breath
+function unproject(cx, cy, zc) {
+  const nx = cx / W * 2 - 1, ny = 1 - cy / H * 2, w = 6 - zc;
+  const q = [nx * asp * w / uF, ny * w / uF - 0.22, zc];
+  return [0, 1, 2].map(i => Rm[3 * i] * q[0] + Rm[3 * i + 1] * q[1] + Rm[3 * i + 2] * q[2]);
+}
+function project(p) {
+  const q = [0, 1, 2].map(i => Rm[i] * p[0] + Rm[3 + i] * p[1] + Rm[6 + i] * p[2]), w = 6 - q[2];
+  return [(q[0] * uF / asp / w * 0.5 + 0.5) * W, (0.5 - (q[1] + 0.22) * uF / w * 0.5) * H];
+}
+const ptr = new Map();
+cv.addEventListener('pointerdown', e => {
+  wakeVoice();
+  cv.setPointerCapture && cv.setPointerCapture(e.pointerId);
+  mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1;
+  const o = unproject(e.clientX, e.clientY, 2.4);
+  const target = add(add(HEAD, sway), [rnd(-.12, .12), rnd(-.12, .12), 0]);
+  const j = { o, d: norm(sub(target, o)), s: 2.4, t0: t, held: true, tUp: 0 };
+  jets.push(j); breathWisps(o, j.d, 14);
+  ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, j, moved: false, wp: unproject(e.clientX, e.clientY, 0.35), wt: t });
+});
+cv.addEventListener('pointermove', e => {
+  const q = ptr.get(e.pointerId); if (!q) return;
+  if (!q.moved && Math.hypot(e.clientX - q.x, e.clientY - q.y) > 14) { q.moved = true; q.j.held = false; q.j.tUp = t; }
+  if (!q.moved) return;
+  const wp = unproject(e.clientX, e.clientY, 0.35), dt = Math.max(0.008, t - q.wt);
+  let v = mul(sub(wp, q.wp), 1 / dt); const l = len(v); if (l > 7) v = mul(v, 7 / l);
+  hand = { p: wp, v: hand && t - hand.t < 0.1 ? mix3(hand.v, v, 0.5) : v, t };
+  if (rand() < 0.5) emit(wisps, add(wp, [rnd(-.1, .1), rnd(-.1, .1), rnd(-.3, .1)]), mul(hand.v, rnd(0.2, 0.45)), rnd(0.6, 1), tint([0.72, 0.76, 0.92], rnd(0.05, 0.09)));
+  q.wp = wp; q.wt = t;
+});
+const lift = e => { const q = ptr.get(e.pointerId); if (!q) return; if (q.j.held) { q.j.held = false; q.j.tUp = t; } ptr.delete(e.pointerId); };
+cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+addEventListener('pointermove', e => { mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1; });
+addEventListener('keydown', e => {
+  if (e.key !== ' ' || e.repeat) return; e.preventDefault();
+  const o = add(HEAD, [0.15, -0.3, 2.5]); jets.push({ o, d: norm(sub(HEAD, o)), s: 2.4, t0: t, held: true, tUp: 0, key: true });
+});
+addEventListener('keyup', e => { if (e.key === ' ') for (const j of jets) if (j.key && j.held) { j.held = false; j.tUp = t; } });
+
+// microphone: calibrates to the room, then listens for the rush of a breath
+let analyser = null, abuf = null, floor = -1, calib = 0, rawLevel = 0;
+micBtn.addEventListener('pointerdown', e => e.stopPropagation());
+const micSay = (txt, fade) => { micText.textContent = txt; if (fade) setTimeout(() => micBtn.style.opacity = 0, 4500); };
+micBtn.addEventListener('click', async e => {
+  e.stopPropagation();
+  if (analyser) return;
+  let ac = null;
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (err) { }
+  if (!ac || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || window.isSecureContext === false) {
+    micSay("the mic can't be reached here, so tap instead", true); return;
+  }
+  micSay('asking for the mic…');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (ac.state === 'suspended') await ac.resume();
+    const an = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0;
+    ac.createMediaStreamSource(stream).connect(an);
+    abuf = new Uint8Array(an.fftSize); analyser = an; calib = 0; floor = -1;
+    micSay('listening…'); micBtn.style.borderColor = 'rgba(246,239,230,.4)';
+  } catch (err) {
+    micSay(location.protocol === 'file:' && /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'the mic needs this opened from a web link' : err && err.name === 'NotAllowedError' ? 'the mic was not allowed, so tap instead' : 'no mic found, so tap instead', true);
+  }
+});
+function listen(dt) {
+  if (!analyser) return;
+  analyser.getByteTimeDomainData(abuf);
+  let sum = 0; for (let i = 0; i < abuf.length; i++) { const v = (abuf[i] - 128) / 128; sum += v * v; }
+  const rms = Math.sqrt(sum / abuf.length);
+  if (calib < 0.8) { calib += dt; floor = floor < 0 ? rms : floor + (rms - floor) * 0.2; return; }
+  if (rms < floor * 1.6) floor += (rms - floor) * Math.min(1, dt * (rms < floor ? 4 : 0.5));
+  const lvl = clamp((rms - (floor * 2.2 + 0.012)) / 0.1);
+  rawLevel = lvl;
+  micLevel += (lvl - micLevel) * Math.min(1, dt * (lvl > micLevel ? 14 : 3));
+  dotEl.style.opacity = 0.35 + 0.65 * Math.min(1, micLevel * 1.5 + rms * 4);
+  dotEl.style.transform = `scale(${1 + micLevel * 1.8})`;
+}
+
+// sound: a soft rush of air that follows whatever is moving past the head (silent while the mic listens)
+let vctx = null, vgain = null, vfilt = null, vpan = null;
+function wakeVoice() {
+  if (vctx) return;
+  try {
+    vctx = new (window.AudioContext || window.webkitAudioContext)();
+    const n = vctx.createBuffer(1, vctx.sampleRate * 2, vctx.sampleRate), d = n.getChannelData(0);
+    let b = 0; for (let i = 0; i < d.length; i++) { b = 0.97 * b + 0.03 * (Math.random() * 2 - 1); d[i] = b * 3; }
+    const src = vctx.createBufferSource(); src.buffer = n; src.loop = true;
+    vfilt = vctx.createBiquadFilter(); vfilt.type = 'lowpass'; vfilt.frequency.value = 500; vfilt.Q.value = 0.4;
+    vgain = vctx.createGain(); vgain.gain.value = 0;
+    vpan = vctx.createStereoPanner ? vctx.createStereoPanner() : null;
+    src.connect(vfilt); vfilt.connect(vgain); (vpan ? (vgain.connect(vpan), vpan) : vgain).connect(vctx.destination);
+    src.start();
+  } catch (err) { vctx = null; }
+}
+let vlev = 0;
+function voice(dt) {
+  if (!vctx || !vgain) return;
+  const a = userAir(HEAD), h = hand && t - hand.t < 0.15 ? Math.min(1, len(hand.v) / 6) : 0;
+  let target = analyser ? 0 : Math.min(1, len(a) * 0.55 + h * 0.6);
+  vlev += (target - vlev) * Math.min(1, dt * (target > vlev ? 10 : 2.5));
+  const now = vctx.currentTime;
+  vgain.gain.setTargetAtTime(0.004 + vlev * 0.16, now, 0.05);
+  vfilt.frequency.setTargetAtTime(380 + vlev * 1500, now, 0.08);
+  if (vpan) vpan.pan.setTargetAtTime(clamp(-a[0] * 0.4, -0.6, 0.6), now, 0.1);
+}
+
+// ================================================================ simulation
+function step(dt) {
+  airLive = jets.length > 0 || !!hand || micLevel > 0.01;
+  // the head bends with the air and springs back
+  const atHead = userAir(HEAD), amb = breeze(HEAD);
+  const tgt = add(mul(atHead, 0.075), mul(amb, 0.12));
+  swv = add(swv, mul(sub(mul(sub(tgt, sway), 16), mul(swv, 2.4)), dt)); sway = add(sway, mul(swv, dt));
+  sway = add(sway, mul([0.012 * Math.sin(t * 0.7), 0.002 * Math.sin(t * 1.1), 0.008 * Math.sin(t * 0.53 + 2)], dt * 2));
+  let fl = add(mul(atHead, 0.16), mul(amb, 0.1)); const fm = len(fl); if (fm > 0.3) fl = mul(fl, 0.3 / fm);
+  flut = mix3(flut, fl, Math.min(1, dt * 8));
+
+  for (let i = jets.length - 1; i >= 0; i--) { const j = jets[i]; if (!j.held && t - j.tUp > 0.4 + 9 / AIR) jets.splice(i, 1); }
+  if (hand && t - hand.t > 1) hand = null;
+
+  const onCount = seeds.reduce((n, s) => n + (s.state === 'on'), 0), headAir = len(atHead);
+  if (headAir < 0.05 || remain > onCount / NSEED + 0.5) remain = onCount / NSEED;   // exposure is reassessed between breaths
+  // the last few always go together, in one final flurry, on the next breath
+  if (finaleAt < 0 && onCount > 0 && onCount <= NSEED * 0.15 && headAir > 0.2 && !seeds.some(s => s.state === 'grow')) finaleAt = t;
+  let busy = 0;
+  for (const s of seeds) {
+    if (s.state === 'grow') {
+      busy++;
+      if ((s.delay -= dt) > 0) continue;
+      s.g = Math.min(1, s.g + dt / 2.2);
+      const e = 1 - Math.pow(1 - s.g, 3);
+      writeSeed(s, attachAt(s), s.X, s.Y, s.Z, e, 2);
+      if (s.g >= 1) s.state = 'on';
+    } else if (s.state === 'on') {
+      // a seed lets go when the air on its parachute outlasts its hold
+      const wu = userAir(add(attachAt(s), mul(s.d, BEAK))), m = len(wu);
+      if (finaleAt >= 0 && t - finaleAt > s.fd) { release(s, m > 0.1 ? wu : add(mul(atHead, 0.8), mul(s.d, 0.4))); continue; }
+      if (m < 0.05 && headAir < 0.05) continue;                // loosened seeds stay loosened between breaths
+      const facing = m > 0 ? -dot(s.d, mul(wu, 1 / m)) : 0;
+      // air wraps round the head, so even the far side feels a breath; and the fewer seeds left, the more exposed each one is
+      const f = m * (0.55 + 0.45 * Math.max(0, facing)) + 0.25 * headAir;
+      s.strain += Math.max(0, f - s.th * (0.3 + 0.7 * remain)) * dt;
+      if (s.strain > 0.12) release(s, m > 0.1 ? wu : add(mul(atHead, 0.8), mul(s.d, 0.4)));
+    } else if (s.state === 'fly') {
+      busy++;
+      s.age += dt;
+      const P = s.p, V = s.v, A = s.A, O = s.om, X = s.XX, b = breeze(P), u = userAir(P), o = s.own;
+      const ax = b[0] + u[0] + o[0], ay = b[1] + u[1] + o[1] + 0.03 * Math.sin(t * 0.7 + s.spin * 7), az = b[2] + u[2] + o[2];
+      const k = Math.min(1, dt * 2.0);                     // the parachute's drag pulls it to the speed of the air
+      V[0] += (ax - V[0]) * k; V[1] += (ay - V[1]) * k - s.wt * dt; V[2] += (az - V[2]) * k;   // while its weight draws it slowly down
+      P[0] += V[0] * dt; P[1] += V[1] * dt; P[2] += V[2] * dt;
+      // it swings like a pendulum to hang under its parachute, facing the air rushing past
+      let wx = ax - V[0], wy = ay - V[1] + 0.12, wz = az - V[2], wl = Math.hypot(wx, wy, wz) || 1; wx /= wl; wy /= wl; wz /= wl;
+      O[0] += ((A[1] * wz - A[2] * wy) * 7 - O[0] * 1.8) * dt;
+      O[1] += ((A[2] * wx - A[0] * wz) * 7 - O[1] * 1.8) * dt;
+      O[2] += ((A[0] * wy - A[1] * wx) * 7 - O[2] * 1.8) * dt;
+      const a0 = A[0] + (O[1] * A[2] - O[2] * A[1]) * dt, a1 = A[1] + (O[2] * A[0] - O[0] * A[2]) * dt, a2 = A[2] + (O[0] * A[1] - O[1] * A[0]) * dt;
+      const al = Math.hypot(a0, a1, a2); A[0] = a0 / al; A[1] = a1 / al; A[2] = a2 / al;
+      const xd = X[0] * A[0] + X[1] * A[1] + X[2] * A[2];
+      let x0 = X[0] - A[0] * xd, x1 = X[1] - A[1] * xd, x2 = X[2] - A[2] * xd;
+      const cs = Math.cos(s.spin * dt), sn = Math.sin(s.spin * dt);
+      const c0 = A[1] * x2 - A[2] * x1, c1 = A[2] * x0 - A[0] * x2, c2 = A[0] * x1 - A[1] * x0;
+      x0 = x0 * cs + c0 * sn; x1 = x1 * cs + c1 * sn; x2 = x2 * cs + c2 * sn;
+      const xl = Math.hypot(x0, x1, x2); X[0] = x0 / xl; X[1] = x1 / xl; X[2] = x2 / xl;
+      const sc = s.age > 32 ? 1 - (s.age - 32) / 6 : 1;
+      if (sc <= 0 || Math.abs(P[0]) > 11 || P[1] > 7 || P[1] < -3.2 || P[2] < -30 || P[2] > 3.5) { s.state = 'gone'; hide(s); continue; }
+      s.Yv[0] = A[1] * X[2] - A[2] * X[1]; s.Yv[1] = A[2] * X[0] - A[0] * X[2]; s.Yv[2] = A[0] * X[1] - A[1] * X[0];
+      writeSeed(s, P, X, s.Yv, A, sc, 0);
+    }
+  }
+  for (let i = 0; i < NM; i++) {
+    const m = motes[i], b = breeze(m.p), u = userAir(m.p), mp = m.p;
+    mp[0] += (b[0] * 0.8 * m.k + u[0] * 0.6) * dt; mp[1] += (b[1] * 0.8 * m.k + u[1] * 0.6 + 0.01 * Math.sin(t * 0.5 + i)) * dt; mp[2] += (b[2] * 0.8 * m.k + u[2] * 0.6) * dt;
+    if (m.p[0] > 6) m.p[0] -= 12; if (m.p[0] < -6) m.p[0] += 12; if (m.p[1] > 3) m.p[1] -= 5.4; if (m.p[1] < -2.4) m.p[1] += 5.4;
+    MW[i * 4] = mp[0]; MW[i * 4 + 1] = mp[1]; MW[i * 4 + 2] = mp[2];
+  }
+
+  if (micLevel > 0.15 && rand() < micLevel * dt * 40) breathWisps(MIC_O, MIC_D, 1);
+  tickPool(glints, dt, 1.5, 0, flash); tickPool(wisps, dt, 1.1, 0.6, swell); tickFlies();
+  glow += ((onCount + 0.6 * seeds.reduce((n, s) => n + (s.state === 'grow' ? s.g : 0), 0)) / NSEED - glow) * Math.min(1, dt * 1.5);
+  wish += ((msgShown ? 1 : 0) - wish) * Math.min(1, dt * 0.6);
+  const anyOn = seeds.some(s => s.state === 'on' || s.state === 'grow');
+  if (!anyOn && !msgShown) { msgShown = true; setTimeout(() => { if (msgShown) msgEl.children[0].style.opacity = 1; }, 1800); setTimeout(() => { if (msgShown) msgEl.children[1].style.opacity = 1; }, 4800); }
+  if (!anyOn && busy === 0) {
+    if (allGoneAt < 0) allGoneAt = t;
+    else if (t - allGoneAt > 12) {                        // every seed has gone: a new clock grows
+      allGoneAt = -1; msgShown = false; for (const d of msgEl.children) d.style.opacity = 0;
+      for (const s of seeds) { s.state = 'grow'; s.delay = rnd(2, 5.5); s.g = 0; grip(s); }
+      finaleAt = -1;
+    }
+  }
+}
+
+// ================================================================ drawing
+function loop(now) {
+  const raw = now - last, dt = Math.min(0.04, raw / 1000); last = now; t += dt;
+  if (raw < 250) { slow += ((raw > 24 ? 1 : 0) - slow) * 0.03; qT += dt; }
+  if (qT > 3 && slow > 0.6 && qual < 2) { qual++; slow = 0; qT = 0; resize(); }
+  mouse.x += (mouse.tx - mouse.x) * 0.03; mouse.y += (mouse.ty - mouse.y) * 0.03;
+  const ay = Math.sin(t * 0.11) * 0.08 + mouse.x * 0.22, ax = Math.sin(t * 0.09 + 1) * 0.03 + mouse.y * 0.12;
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  Rm = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
+  asp = cv.width / cv.height; uF = Math.min(6 / 2.6, 6 * asp / 1.9);
+
+  if (t < 0.1) cv.style.opacity = 1;
+  listen(dt); step(dt); voice(dt);
+  for (const k in G) upload(G[k]);
+  refill(bMote, MW); refill(bFly, FW); refill(bFlyC, FC);
+  for (const pl of [glints, wisps]) { refill(pl.bp, pl.W); refill(pl.bc, pl.C); }
+
+  // sky
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(bgProg);
+  const hs = project(add(HEAD, sway)), gs = project(ROOT), dpr = cv.width / W;
+  gl.uniform2f(UB.uRes, cv.width, cv.height);
+  gl.uniform2f(UB.uHeadS, hs[0] * dpr, (H - hs[1]) * dpr);
+  gl.uniform2f(UB.uGround, gs[0] * dpr, (H - gs[1]) * dpr);
+  // the moon and stars sit at fixed directions in the world, infinitely far off, so the view sweeps past them
+  const skyPt = d => { const q = [0, 1, 2].map(i => Rm[i] * d[0] + Rm[3 + i] * d[1] + Rm[6 + i] * d[2]);
+    return [(-q[0] / q[2] * uF / asp * 0.5 + 0.5) * cv.width, (-q[1] / q[2] * uF * 0.5 + 0.5) * cv.height]; };
+  const mx = asp > 1 ? -0.6 : -0.5, my = asp > 1 ? 0.6 : 0.72;
+  const mp = skyPt([mx * asp / uF, my / uF, -1]), c0 = skyPt([0, 0, -1]);
+  gl.uniform2f(UB.uMoon, mp[0], mp[1]); gl.uniform2f(UB.uSky, c0[0] - cv.width / 2, c0[1] - cv.height / 2);
+  gl.uniform1f(UB.uT, t); gl.uniform1f(UB.uDpr, dpr); gl.uniform1f(UB.uGlow, glow); gl.uniform1f(UB.uWish, wish);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bTri); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disableVertexAttribArray(aP);
+
+  gl.useProgram(prog);
+  gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aCol);
+  gl.uniformMatrix3fv(U.uR, false, Rm); gl.uniform3fv(U.uSway, sway); gl.uniform3fv(U.uFlut, flut); gl.uniform3fv(U.uHead, HEAD);
+  gl.uniform1f(U.uAsp, asp); gl.uniform1f(U.uF, uF); gl.uniform1f(U.uT, t);
+  const ps = Math.max(1.6, Math.min(cv.height, cv.width * 1.2) / 900 * 2.6);
+  const pass = (mode, alpha, size, dof, b, bc, n, prim, tw) => {
+    gl.uniform1f(U.uTw, tw || 0); gl.uniform1f(U.uMode, mode); gl.uniform1f(U.uAlpha, alpha); gl.uniform1f(U.uPs, size); gl.uniform1f(U.uDof, dof);
+    bc ? bindP(b, bc) : bindI(b); gl.drawArrays(prim || gl.POINTS, 0, n);
+  };
+
+  // far meadow and motes, soft and out of focus
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+  pass(2, 0.55, ps * 1.3, 0.55, bFar, null, nFar);
+
+  // solid plant and the seeds' bodies
+  gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+  pass(1, 1, ps * 1.12, 0, bStatic, null, nStatic);
+  pass(1, 1, ps * 0.75, 0, G.H.bp, G.H.bc, G.H.n);
+
+  // silk: filaments, fluff, glowing tips, then a faint bloom
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+  pass(0, 0.13, ps, 0, G.L.bp, G.L.bc, G.L.n, gl.LINES);
+  pass(2, 0.16, ps * 1.4, 0.35, G.S.bp, G.S.bc, G.S.n);
+  pass(2, 0.32, ps * 1.6, 0.35, G.T.bp, G.T.bc, G.T.n, null, 0.45);
+  if (qual < 2) pass(2, 0.022, ps * 6, 0.2, G.T.bp, G.T.bc, G.T.n);
+  pass(2, 1, ps * 2.2, 0.3, glints.bp, glints.bc, glints.n);
+  pass(2, 1, ps * 7, 0.5, wisps.bp, wisps.bc, wisps.n);
+  pass(2, 1, ps * 1.8, 0.3, bFly, bFlyC, NF);
+  if (qual < 2) pass(2, 0.16, ps * 9, 0.3, bFly, bFlyC, NF);
+  pass(2, 0.5, ps * 1.6, 0.7, bMote, bMoteC, NM, null, 0.7);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+}
+</script>
+</body>
+</html>
